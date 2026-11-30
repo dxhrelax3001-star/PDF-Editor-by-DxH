@@ -1,6 +1,6 @@
 @echo off
 rem Chay web PDF Editor ngam (khong cua so). Tu khoi dong lai neu server bi tat / loi. Log: logs\server.log
-rem Link noi bo: http://localhost:3300 - Link Internet (Tailscale Funnel): https://desktop-89se9ff.tail325211.ts.net:10000/
+rem Link noi bo: http://localhost:3300 - Link Internet (Tailscale Funnel): https://desktop-89se9ff.tail325211.ts.net/pdf/ (cong 10000 da chuyen cho Ho so ky thuat 30/11/2026)
 cd /d "%~dp0"
 if not exist logs mkdir logs
 
