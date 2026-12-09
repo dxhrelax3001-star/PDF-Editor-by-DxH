@@ -629,7 +629,8 @@ function deselectOthers(v) {
 }
 function hookCanvas(v) {
   const fc = v.fc;
-  fc.on('object:modified', () => syncView(v));
+  fc.on('object:modified', () => { syncView(v); updateSizeFields(); });
+  fc.on('object:scaling', updateSizeFields);
   fc.on('path:created', e => { e.path.set({ kind: 'ink', fill: null, strokeLineCap: 'round', strokeLineJoin: 'round', opacity: S.style.opacity }); syncView(v); });
   fc.on('text:editing:exited', e => { const t = e.target; if (window.PdfExtra) PdfExtra.closePanel(); if (t) clearOcrMarks(t); if (t && !t.text.trim()) fc.remove(t); fc.requestRenderAll(); syncView(v); if (t && t.ocrSrc && t.text.trim()) ocrRestyle(v, t); });
   const sel = () => { S.activeView = v; deselectOthers(v); refreshProps(); };
@@ -2724,9 +2725,38 @@ function refreshProps() {
   const fillable = o ? objs.some(x => ['rect', 'ellipse', 'whiteout', 'vector'].includes(x.kind)) : ['rect', 'ellipse', 'whiteout'].includes(t);
   $('#rowFill').classList.toggle('hidden', !fillable);
   $('#objBtns').classList.toggle('hidden', !o);
+  const sizable = !!o && objs.length === 1 && !isText(o);
+  $('#grpSize').classList.toggle('hidden', !sizable);
+  if (sizable) { if (S.sizeBase?.o !== o) S.sizeBase = { o, w: o.getScaledWidth(), h: o.getScaledHeight() }; updateSizeFields(); } else S.sizeBase = null;
   if (o) $('#oLayerInfo').textContent = objs.every(x => x.under) ? 'Lớp: DƯỚI nội dung PDF (chữ, bảng đè lên)' : objs.some(x => x.under) ? 'Lớp: lẫn lộn trên / dưới' : 'Lớp: TRÊN nội dung PDF';
   $('#imgBtns').classList.toggle('hidden', !(o && objs.length === 1 && o.type === 'image' && o.kind !== 'region'));
   $('#hint').textContent = o ? (o.type === 'image' && objs.length === 1 && o.kind !== 'region' ? 'Ảnh: kéo để di chuyển, kéo góc để đổi cỡ (giữ Shift để co giãn tự do), Delete để xoá, Ctrl+C rồi Ctrl+V để copy sang trang / file khác.' : isText(o) ?'Bấm đúp vào chữ để sửa nội dung. Kéo góc để phóng to/thu nhỏ.' : 'Kéo để di chuyển, kéo góc để đổi kích thước, núm tròn phía trên để xoay.') : (HINTS[t] || '');
+}
+/* Kích thước đối tượng: đơn vị canvas = pt → cm = pt × 2,54 / 72 */
+const PT_CM = 2.54 / 72;
+function updateSizeFields() {
+  const o = activeObjs()[0], b = S.sizeBase; if (!o || !b || b.o !== o) return;
+  const w = o.getScaledWidth(), h = o.getScaledHeight();
+  const set = (id, v) => { const el = $(id); if (document.activeElement !== el) el.value = v; };
+  set('#pW', +(w * PT_CM).toFixed(2)); set('#pH', +(h * PT_CM).toFixed(2));
+  set('#pScale', Math.round(w / b.w * 1000) / 10);
+}
+function setObjSize(w, h, final = true) { // đặt kích thước (pt), giữ nguyên tâm
+  const o = activeObjs()[0], v = S.activeView; if (!o || !v || !(w > 0) || !(h > 0)) return;
+  const c = o.getCenterPoint();
+  o.set({ scaleX: (o.scaleX || 1) * w / o.getScaledWidth(), scaleY: (o.scaleY || 1) * h / o.getScaledHeight() });
+  o.setPositionByOrigin(c, 'center', 'center'); o.setCoords();
+  v.fc.requestRenderAll(); if (final) syncView(v); updateSizeFields();
+}
+function onSizeInput(which, final) {
+  const o = activeObjs()[0], b = S.sizeBase; if (!o || !b) return;
+  const val = parseFloat($(which === 'w' ? '#pW' : which === 'h' ? '#pH' : '#pScale').value); if (!(val > 0)) return;
+  const w0 = o.getScaledWidth(), h0 = o.getScaledHeight(), lock = $('#pLock').checked;
+  let w = w0, h = h0;
+  if (which === 'scale') { w = b.w * val / 100; h = b.h * val / 100; }
+  else if (which === 'w') { w = val / PT_CM; h = lock ? h0 * w / w0 : h0; }
+  else { h = val / PT_CM; w = lock ? w0 * h / h0 : w0; }
+  setObjSize(w, h, final);
 }
 function applyProp(k, val, final = true) {
   const st = S.style, objs = activeObjs();
@@ -3371,6 +3401,7 @@ function bind() {
   $('#oImgSave').onclick = downloadSelectedImage;
   $('#oImgErase').onclick = () => { const o = activeObjs()[0]; if (!o || o.type !== 'image') return; S.eraseTarget = o; setTool('erase'); toast('Kéo khung trên ảnh để tẩy vùng đó — Esc hoặc chọn công cụ khác để xong', 3500); };
   $('#oImgReplace').onclick = () => $('#fileReplace').click();
+  for (const [id, k] of [['#pW', 'w'], ['#pH', 'h'], ['#pScale', 'scale']]) { $(id).oninput = () => onSizeInput(k, false); $(id).onchange = () => onSizeInput(k, true); }
   $('#fileReplace').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) replaceSelectedImage(f); };
   $('#opCopyPg').onclick = copyPagesClip;
   $('#opWm').onclick = openWatermarkPanel;
