@@ -2725,31 +2725,32 @@ function refreshProps() {
   const fillable = o ? objs.some(x => ['rect', 'ellipse', 'whiteout', 'vector'].includes(x.kind)) : ['rect', 'ellipse', 'whiteout'].includes(t);
   $('#rowFill').classList.toggle('hidden', !fillable);
   $('#objBtns').classList.toggle('hidden', !o);
-  const sizable = !!o && objs.length === 1 && !isText(o);
+  const ao = sizeTarget(), sizable = !!ao && !(objs.length === 1 && isText(o));
   $('#grpSize').classList.toggle('hidden', !sizable);
-  if (sizable) { if (S.sizeBase?.o !== o) S.sizeBase = { o, w: o.getScaledWidth(), h: o.getScaledHeight() }; updateSizeFields(); } else S.sizeBase = null;
+  if (sizable) { if (S.sizeBase?.o !== ao) S.sizeBase = { o: ao, w: ao.getScaledWidth(), h: ao.getScaledHeight() }; updateSizeFields(); } else S.sizeBase = null;
   if (o) $('#oLayerInfo').textContent = objs.every(x => x.under) ? 'Lớp: DƯỚI nội dung PDF (chữ, bảng đè lên)' : objs.some(x => x.under) ? 'Lớp: lẫn lộn trên / dưới' : 'Lớp: TRÊN nội dung PDF';
   $('#imgBtns').classList.toggle('hidden', !(o && objs.length === 1 && o.type === 'image' && o.kind !== 'region'));
   $('#hint').textContent = o ? (o.type === 'image' && objs.length === 1 && o.kind !== 'region' ? 'Ảnh: kéo để di chuyển, kéo góc để đổi cỡ (giữ Shift để co giãn tự do), Delete để xoá, Ctrl+C rồi Ctrl+V để copy sang trang / file khác.' : isText(o) ?'Bấm đúp vào chữ để sửa nội dung. Kéo góc để phóng to/thu nhỏ.' : 'Kéo để di chuyển, kéo góc để đổi kích thước, núm tròn phía trên để xoay.') : (HINTS[t] || '');
 }
 /* Kích thước đối tượng: đơn vị canvas = pt → cm = pt × 2,54 / 72 */
 const PT_CM = 2.54 / 72;
+function sizeTarget() { const v = S.activeView; return v && v.fc ? v.fc.getActiveObject() : null; } // 1 đối tượng hoặc cả nhóm đang chọn
 function updateSizeFields() {
-  const o = activeObjs()[0], b = S.sizeBase; if (!o || !b || b.o !== o) return;
+  const o = sizeTarget(), b = S.sizeBase; if (!o || !b || b.o !== o) return;
   const w = o.getScaledWidth(), h = o.getScaledHeight();
   const set = (id, v) => { const el = $(id); if (document.activeElement !== el) el.value = v; };
   set('#pW', +(w * PT_CM).toFixed(2)); set('#pH', +(h * PT_CM).toFixed(2));
   set('#pScale', Math.round(w / b.w * 1000) / 10);
 }
 function setObjSize(w, h, final = true) { // đặt kích thước (pt), giữ nguyên tâm
-  const o = activeObjs()[0], v = S.activeView; if (!o || !v || !(w > 0) || !(h > 0)) return;
+  const o = sizeTarget(), v = S.activeView; if (!o || !v || !(w > 0) || !(h > 0)) return;
   const c = o.getCenterPoint();
   o.set({ scaleX: (o.scaleX || 1) * w / o.getScaledWidth(), scaleY: (o.scaleY || 1) * h / o.getScaledHeight() });
   o.setPositionByOrigin(c, 'center', 'center'); o.setCoords();
   v.fc.requestRenderAll(); if (final) syncView(v); updateSizeFields();
 }
 function onSizeInput(which, final) {
-  const o = activeObjs()[0], b = S.sizeBase; if (!o || !b) return;
+  const o = sizeTarget(), b = S.sizeBase; if (!o || !b) return;
   const val = parseFloat($(which === 'w' ? '#pW' : which === 'h' ? '#pH' : '#pScale').value); if (!(val > 0)) return;
   const w0 = o.getScaledWidth(), h0 = o.getScaledHeight(), lock = $('#pLock').checked;
   let w = w0, h = h0;
