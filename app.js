@@ -638,7 +638,7 @@ function hookCanvas(v) {
   fc.on('text:editing:exited', e => { const t = e.target; if (window.PdfExtra) PdfExtra.closePanel(); if (t) clearOcrMarks(t); if (t && !t.text.trim()) fc.remove(t); fc.requestRenderAll(); syncView(v); if (t && t.ocrSrc && t.text.trim()) ocrRestyle(v, t); });
   const sel = () => { S.activeView = v; deselectOthers(v); refreshProps(); };
   fc.on('selection:created', sel); fc.on('selection:updated', sel);
-  fc.on('selection:cleared', () => { if (S.activeView === v) S.activeView = null; refreshProps(); });
+  fc.on('selection:cleared', () => { if (S.activeView === v) S.activeView = null; refreshProps(); scheduleRegionCheck(v); }); // vùng nội dung gốc co giãn trong nhóm chọn: bỏ chọn xong mới vẽ lại nét
   fc.on('mouse:down', e => onDown(v, e));
   fc.on('mouse:move', e => { const p = fc.getPointer(e.e); S.mouse = { id: v.page.id, x: p.x, y: p.y }; onMove(v, e); });
   fc.on('object:moving', () => clearSelBox()); // đang kéo đối tượng đi chỗ khác → bỏ khung vùng
@@ -3656,3 +3656,29 @@ function bind() {
 
 S.docs.push(emptyDoc()); S.docIdx = 0;
 bind(); initSig(); setTool('select'); updateUI(); loadFontList();
+
+/* Báo có bản mới: web tổng ghi version.txt mỗi lần cập nhật. Trang đang mở (hoặc mở lại bằng nút Quay lại / cửa sổ ứng dụng
+   để lâu) vẫn chạy code cũ → kiểm tra 5 phút / lần và khi quay lại tab; khác bản đang chạy thì hiện thanh "Tải lại".
+   Chạy trên máy anh (localhost) không có version.txt → bỏ qua. */
+(() => {
+  let cur = null;
+  const check = async () => {
+    try {
+      const r = await fetch('version.txt', { cache: 'no-store' }); if (!r.ok) return;
+      const v = (await r.text()).trim(); if (!v || v.length > 40 || /</.test(v)) return;
+      if (cur === null) { cur = v; return; }
+      if (v !== cur && !document.getElementById('newVer')) {
+        const b = document.createElement('div'); b.id = 'newVer';
+        b.style.cssText = 'position:fixed;left:50%;top:10px;transform:translateX(-50%);z-index:9999;background:#1a73e8;color:#fff;padding:9px 14px;border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.25);font:14px system-ui,sans-serif;display:flex;gap:12px;align-items:center';
+        b.innerHTML = '<span>Đã có bản mới của PDF Editor.</span><button style="background:#fff;color:#1a73e8;border:0;border-radius:6px;padding:5px 12px;font-weight:600;cursor:pointer">Tải lại</button><button title="Để sau" style="background:none;color:#fff;border:0;font-size:18px;cursor:pointer">×</button>';
+        const [ok, no] = b.querySelectorAll('button');
+        ok.onclick = () => { if (!S.dirty || confirm('Tải lại để dùng bản mới? File đang sửa dở sẽ có ở mục "Gần đây" (bản nháp).')) location.reload(); };
+        no.onclick = () => b.remove();
+        document.body.appendChild(b);
+      }
+    } catch (e) {}
+  };
+  check(); setInterval(check, 5 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+  window.addEventListener('pageshow', e => { if (e.persisted) check(); });
+})();
