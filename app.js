@@ -34,6 +34,8 @@ fabric.Object.prototype.set({ transparentCorners: false, cornerColor: '#fff', co
 const effRot = pg => (((pg.baseRot + pg.rot) % 360) + 360) % 360;
 const dispSize = pg => (effRot(pg) % 180 ? [pg.h, pg.w] : [pg.w, pg.h]);
 const isText = o => o && (o.type === 'i-text' || o.type === 'textbox' || o.type === 'text');
+// hình / đường kẻ / nét vẽ: co giãn mà độ dày nét giữ nguyên (chữ, ảnh, vùng nội dung gốc thì co giãn bình thường)
+const uniStroke = o => !!o && !isText(o) && o.type !== 'image' && o.type !== 'group' && o.type !== 'activeSelection' && o.kind !== 'region';
 const baseName = () => S.fileName.replace(/\.pdf$/i, '');
 
 /* ---------------- tiện ích UI ---------------- */
@@ -398,7 +400,7 @@ async function makeFabric(v) {
   fc.on('after:render', () => drawUnder(v));
   // nét vẽ (khung viền, đường kẻ…): chỉ chọn khi bấm trúng nét — bấm vào khoảng trống bên trong khung lớn
   // thì chọn được hình / chữ nằm trong đó, không bị khung viền ngoài cùng "chiếm" mất
-  fc.on('object:added', e => { const o = e.target; if (o && (o.kind === 'vector' || (o.type === 'group' && o.getObjects().every(x => x.kind === 'vector' || x.type === 'path')))) o.perPixelTargetFind = true; });
+  fc.on('object:added', e => { const o = e.target; if (uniStroke(o)) o.strokeUniform = true; else if (o && o.type === 'group') o.getObjects().forEach(x => { if (uniStroke(x)) x.strokeUniform = true; }); if (o && (o.kind === 'vector' || (o.type === 'group' && o.getObjects().every(x => x.kind === 'vector' || x.type === 'path')))) o.perPixelTargetFind = true; });
   const objs = await enliven(v.page.objs);
   objs.forEach(o => { if (o.styles) clearOcrMarks(o); fc.add(o); });
   v.loading = false; fc.renderAll();
@@ -3096,8 +3098,28 @@ async function imageBytes(o) {
   }
   return src;
 }
+/* Nét giữ nguyên độ dày khi co giãn (strokeUniform): bỏ phần co giãn khỏi ma trận xuất, nhân thẳng vào kích thước hình
+   (o._gs = [giãn ngang, giãn dọc]) → nét vẽ trong PDF đúng bằng strokeWidth, không dày / mỏng theo tỉ lệ */
+function exportMatrix(o) {
+  const m = o.calcTransformMatrix(); o._gs = null;
+  if (!uniStroke(o)) return m;
+  const d = fabric.util.qrDecompose(m);
+  if (Math.abs(d.skewX) > 0.01 || !(d.scaleX > 0) || !d.scaleY) return m;
+  o._gs = [d.scaleX, Math.abs(d.scaleY)];
+  return fabric.util.composeMatrix({ translateX: d.translateX, translateY: d.translateY, angle: d.angle, flipY: d.scaleY < 0 });
+}
+function scalePathCmds(path, gx, gy) { // lệnh path tuyệt đối của fabric (M L C Q Z, có thể H V A) nhân tỉ lệ
+  return path.map(c => {
+    const k = c[0].toUpperCase();
+    if (k === 'H') return [c[0], c[1] * gx];
+    if (k === 'V') return [c[0], c[1] * gy];
+    if (k === 'A') return [c[0], c[1] * gx, c[2] * gy, c[3], c[4], c[5], c[6] * gx, c[7] * gy];
+    return [c[0], ...c.slice(1).map((v, i) => v * (i % 2 ? gy : gx))];
+  });
+}
 async function drawObj(out, page, o, ctx) {
   const op = Math.max(0, Math.min(1, o.opacity ?? 1));
+  const [gx, gy] = o._gs || [1, 1];
   const fill = col(o.fill), stroke = o.strokeWidth > 0 ? col(o.stroke) : null;
   const blend = o.globalCompositeOperation === 'multiply' ? L.BlendMode.Multiply : undefined;
   const flip = () => page.pushOperators(L.concatTransformationMatrix(1, 0, 0, -1, 0, 0));
@@ -3105,24 +3127,24 @@ async function drawObj(out, page, o, ctx) {
   switch (o.type) {
     case 'rect':
       if (!fill && !stroke) return;
-      page.drawRectangle({ x: -o.width / 2, y: -o.height / 2, width: o.width, height: o.height,
+      page.drawRectangle({ x: -o.width * gx / 2, y: -o.height * gy / 2, width: o.width * gx, height: o.height * gy,
         color: fill ? fill.rgb : undefined, opacity: fill ? fill.a * op : undefined,
         borderColor: stroke ? stroke.rgb : undefined, borderWidth: stroke ? o.strokeWidth : 0, borderOpacity: stroke ? stroke.a * op : undefined, blendMode: blend });
       return;
     case 'ellipse':
       if (!fill && !stroke) return;
-      page.drawEllipse({ x: 0, y: 0, xScale: o.rx, yScale: o.ry, color: fill ? fill.rgb : undefined, opacity: fill ? fill.a * op : undefined,
+      page.drawEllipse({ x: 0, y: 0, xScale: o.rx * gx, yScale: o.ry * gy, color: fill ? fill.rgb : undefined, opacity: fill ? fill.a * op : undefined,
         borderColor: stroke ? stroke.rgb : undefined, borderWidth: stroke ? o.strokeWidth : 0, borderOpacity: stroke ? stroke.a * op : undefined, blendMode: blend });
       return;
     case 'line': {
       if (!stroke) return; const p = o.calcLinePoints();
-      page.drawLine({ start: { x: p.x1, y: p.y1 }, end: { x: p.x2, y: p.y2 }, thickness: o.strokeWidth, color: stroke.rgb, opacity: stroke.a * op, lineCap: L.LineCapStyle.Round });
+      page.drawLine({ start: { x: p.x1 * gx, y: p.y1 * gy }, end: { x: p.x2 * gx, y: p.y2 * gy }, thickness: o.strokeWidth, color: stroke.rgb, opacity: stroke.a * op, lineCap: L.LineCapStyle.Round });
       return;
     }
     case 'path': {
-      const d = o.path.map(c => c.join(' ')).join(' ');
+      const d = (o._gs ? scalePathCmds(o.path, gx, gy) : o.path).map(c => c.join(' ')).join(' ');
       flip();
-      page.drawSvgPath(d, { x: -o.pathOffset.x, y: o.pathOffset.y, borderColor: stroke ? stroke.rgb : undefined, borderWidth: stroke ? o.strokeWidth : 0, borderOpacity: stroke ? stroke.a * op : undefined,
+      page.drawSvgPath(d, { x: -o.pathOffset.x * gx, y: o.pathOffset.y * gy, borderColor: stroke ? stroke.rgb : undefined, borderWidth: stroke ? o.strokeWidth : 0, borderOpacity: stroke ? stroke.a * op : undefined,
         color: fill ? fill.rgb : undefined, opacity: fill ? fill.a * op : undefined, borderLineCap: o.strokeLineCap === 'butt' ? L.LineCapStyle.Butt : o.strokeLineCap === 'square' ? L.LineCapStyle.Projecting : L.LineCapStyle.Round,
         borderDashArray: o.strokeDashArray && o.strokeDashArray.length ? o.strokeDashArray : undefined });
       return;
@@ -3267,7 +3289,7 @@ async function buildPdf(list = S.pages, opts = {}) { // opts.final: bản lưu c
     const drawList = async list => {
       page.pushOperators(L.pushGraphicsState(), L.concatTransformationMatrix(...B));
       for (const o of list) {
-        page.pushOperators(L.pushGraphicsState(), L.concatTransformationMatrix(...o.calcTransformMatrix()));
+        page.pushOperators(L.pushGraphicsState(), L.concatTransformationMatrix(...exportMatrix(o)));
         try { await drawObj(out, page, o, ctx); } catch (e) { console.error('Lỗi xuất đối tượng', o.type, e); }
         page.pushOperators(L.popGraphicsState());
       }
