@@ -364,6 +364,9 @@ const TextOps = (() => {
         edits.push({ start: pth.start, end: pth.start, text: ` ${fmt(gs.lw / k)} w ` });
         edits.push({ start: op.end, end: op.end, text: ` ${fmt(gs.lw)} w ` });
       } else if (fill) {
+        // chỉ đường kẻ vẽ bằng hình chữ nhật thẳng (bảng, khung): mảng tô mảnh của hình 3D / tô bóng thì để nguyên, ép lại sẽ hở khe
+        const rectLike = pth.subs.every(sb => sb.segs.length <= 5 && sb.segs.every((g, i) => { if (g[0] !== 'M' && g[0] !== 'L') return false; if (!i) return true; const p = sb.segs[i - 1]; return Math.abs(g[1] - p[p.length - 2]) < 0.05 || Math.abs(g[2] - p[p.length - 1]) < 0.05; }));
+        if (!rectLike) return;
         let D = null;
         if (h <= 3 && w > h * 3 && Math.abs(sy - 1) > 0.005) { const c = (bb.y0 + bb.y1) / 2; D = [1, 0, 0, 1 / sy, 0, c - c / sy]; }
         else if (w <= 3 && h > w * 3 && Math.abs(sx - 1) > 0.005) { const c = (bb.x0 + bb.x1) / 2; D = [1 / sx, 0, 0, 1, c - c / sx, 0]; }
