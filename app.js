@@ -1247,7 +1247,7 @@ function showSelBox(v, box) {
     + '<button type="button" data-a="del" class="sb-del" title="Xoá mọi thứ trong khung (Delete) — rê chuột vào đây để xem trước"><span class="ti ti-trash"></span>Xoá</button></div>'
     + ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'].map(h => `<i class="sb-h" data-h="${h}"></i>`).join('');
   v.el.appendChild(el);
-  S.selBox = { v, box: { ...box }, el }; placeSelBox();
+  S.selBox = { v, box: { ...box }, el, base: { w: box.w, h: box.h } }; placeSelBox(); refreshProps();
   // 1. xem trước: rê chuột vào nút Xoá → vùng sắp xoá hiện trắng mờ, viền đỏ
   const del = el.querySelector('.sb-del');
   del.onmouseenter = () => el.classList.add('preview'); del.onmouseleave = () => el.classList.remove('preview');
@@ -1309,9 +1309,20 @@ async function regionSnap(v, box) {
   } catch (e) { return null; }
 }
 // dời vùng: chép cả vùng (nội dung gốc giữ nét vector khi lưu + đối tượng trong khung) → xoá chỗ cũ → đặt ở chỗ mới; 1 bước hoàn tác
-async function moveSelBox(v, b0, dx, dy) {
-  const n0 = S.undo.length;
-  busy(true, 'Đang dời vùng…');
+function moveSelBox(v, b0, dx, dy) {
+  return reshapeSelBox(v, b0, o => o.set({ left: o.left + dx, top: o.top + dy }), { x: b0.x + dx, y: b0.y + dy, w: b0.w, h: b0.h }, 'Đang dời vùng…', 'Đã dời vùng — kéo tiếp để chỉnh, Ctrl+Z để hoàn tác', 'Không dời được vùng này');
+}
+// đổi kích thước vùng (ảnh gốc, chữ, hình trong khung) về w × h (point), giữ góc trên-trái
+function resizeSelBox(v, b0, w, h) {
+  const [PW, PH] = dispSize(v.page); let sx = w / b0.w, sy = h / b0.h;
+  const k = Math.min(1, (PW - b0.x) / (b0.w * sx), (PH - b0.y) / (b0.h * sy)); sx *= k; sy *= k; // không cho tràn ra ngoài trang
+  if (Math.abs(sx - 1) < 1e-4 && Math.abs(sy - 1) < 1e-4) return placeSelBox();
+  return reshapeSelBox(v, b0, o => o.set({ scaleX: (o.scaleX || 1) * sx, scaleY: (o.scaleY || 1) * sy, left: b0.x + (o.left - b0.x) * sx, top: b0.y + (o.top - b0.y) * sy }),
+    { x: b0.x, y: b0.y, w: b0.w * sx, h: b0.h * sy }, 'Đang đổi kích thước vùng…', 'Đã đổi kích thước vùng — Ctrl+Z để hoàn tác', 'Không đổi được kích thước vùng này');
+}
+async function reshapeSelBox(v, b0, mapObj, nb, busyMsg, doneMsg, failMsg) {
+  const n0 = S.undo.length, base0 = S.selBox && S.selBox.base; // mốc 100% giữ nguyên sau khi dời / đổi cỡ
+  busy(true, busyMsg);
   try {
     // nội dung gốc của vùng (ảnh + thông tin để lưu bằng nét vector) — đối tượng trong khung lấy đúng bộ mà bước xoá gỡ ra
     const region = (await copyRegion(v, b0, true, false)).filter(o => o.kind === 'region');
@@ -1321,20 +1332,21 @@ async function moveSelBox(v, b0, dx, dy) {
     const objs = region.concat(deleteSelBox.removed || []);
     const v2 = S.views.get(v.page.id) || v; await ready(v2);
     const os = await enliven(objs);
-    os.forEach(o => o.set({ left: o.left + dx, top: o.top + dy }));
+    os.forEach(mapObj);
     v2.loading = true; os.forEach(o => { v2.fc.add(o); o.setCoords(); }); v2.loading = false;
     v2.fc.discardActiveObject(); v2.fc.requestRenderAll(); syncView(v2);
     if (S.undo.length > n0 + 1) S.undo.splice(n0 + 1); updateUI();
-    showSelBox(v2, { x: b0.x + dx, y: b0.y + dy, w: b0.w, h: b0.h }); S.activeView = v2;
-    toast('Đã dời vùng — kéo tiếp để chỉnh, Ctrl+Z để hoàn tác', 3000);
-  } catch (e) { console.error(e); toast('Không dời được vùng này'); }
+    showSelBox(v2, nb); if (base0) { S.selBox.base = base0; updateSizeFields(); } S.activeView = v2;
+    toast(doneMsg, 3000);
+  } catch (e) { console.error(e); toast(failMsg); }
   finally { busy(false); }
 }
 function placeSelBox() {
   const s = S.selBox; if (!s) return; const z = S.zoom;
   Object.assign(s.el.style, { left: s.box.x * z + 'px', top: s.box.y * z + 'px', width: s.box.w * z + 'px', height: s.box.h * z + 'px' });
+  if (!s.el.classList.contains('moving')) updateSizeFields();
 }
-function clearSelBox() { if (S.selBox) { S.selBox.el.remove(); S.selBox = null; } }
+function clearSelBox() { if (S.selBox) { S.selBox.el.remove(); S.selBox = null; refreshProps(); } }
 // Delete trên khung vùng chọn: XOÁ THẬT mọi thứ trong khung — đối tượng, nét vẽ đã tách, chữ gốc, phần ảnh gốc (không phủ ô trắng)
 async function deleteSelBox() {
   const s = S.selBox; if (!s) return; const { v, box } = s; clearSelBox();
@@ -2725,9 +2737,10 @@ function refreshProps() {
   const fillable = o ? objs.some(x => ['rect', 'ellipse', 'whiteout', 'vector'].includes(x.kind)) : ['rect', 'ellipse', 'whiteout'].includes(t);
   $('#rowFill').classList.toggle('hidden', !fillable);
   $('#objBtns').classList.toggle('hidden', !o);
-  const ao = sizeTarget(), sizable = !!ao && !(objs.length === 1 && isText(o));
+  const ao = sizeTarget(), sizable = (!!ao && !(objs.length === 1 && isText(o))) || (!o && !!liveSelBox());
   $('#grpSize').classList.toggle('hidden', !sizable);
-  if (sizable) { if (S.sizeBase?.o !== ao) S.sizeBase = { o: ao, w: ao.getScaledWidth(), h: ao.getScaledHeight() }; updateSizeFields(); } else S.sizeBase = null;
+  if (ao && sizable) { if (S.sizeBase?.o !== ao) S.sizeBase = { o: ao, w: ao.getScaledWidth(), h: ao.getScaledHeight() }; } else S.sizeBase = null;
+  if (sizable) updateSizeFields();
   if (o) $('#oLayerInfo').textContent = objs.every(x => x.under) ? 'Lớp: DƯỚI nội dung PDF (chữ, bảng đè lên)' : objs.some(x => x.under) ? 'Lớp: lẫn lộn trên / dưới' : 'Lớp: TRÊN nội dung PDF';
   $('#imgBtns').classList.toggle('hidden', !(o && objs.length === 1 && o.type === 'image' && o.kind !== 'region'));
   $('#hint').textContent = o ? (o.type === 'image' && objs.length === 1 && o.kind !== 'region' ? 'Ảnh: kéo để di chuyển, kéo góc để đổi cỡ (giữ Shift để co giãn tự do), Delete để xoá, Ctrl+C rồi Ctrl+V để copy sang trang / file khác.' : isText(o) ?'Bấm đúp vào chữ để sửa nội dung. Kéo góc để phóng to/thu nhỏ.' : 'Kéo để di chuyển, kéo góc để đổi kích thước, núm tròn phía trên để xoay.') : (HINTS[t] || '');
@@ -2735,26 +2748,33 @@ function refreshProps() {
 /* Kích thước đối tượng: đơn vị canvas = pt → cm = pt × 2,54 / 72 */
 const PT_CM = 2.54 / 72;
 function sizeTarget() { const v = S.activeView; return v && v.fc ? v.fc.getActiveObject() : null; } // 1 đối tượng hoặc cả nhóm đang chọn
-function updateSizeFields() {
-  const o = sizeTarget(), b = S.sizeBase; if (!o || !b || b.o !== o) return;
-  const w = o.getScaledWidth(), h = o.getScaledHeight();
-  const set = (id, v) => { const el = $(id); if (document.activeElement !== el) el.value = v; };
-  set('#pW', +(w * PT_CM).toFixed(2)); set('#pH', +(h * PT_CM).toFixed(2));
-  set('#pScale', Math.round(w / b.w * 1000) / 10);
+function liveSelBox() { const s = S.selBox; return s && S.views.get(s.v.page.id) === s.v ? s : null; } // khung vùng chọn (nội dung gốc PDF)
+function sizeCur() { // kích thước hiện tại (pt) + mốc 100% của thứ đang chọn
+  const o = sizeTarget(), b = S.sizeBase;
+  if (o && b && b.o === o) return { o, w: o.getScaledWidth(), h: o.getScaledHeight(), b };
+  const s = !o && liveSelBox(); return s ? { s, w: s.box.w, h: s.box.h, b: s.base } : null;
 }
-function setObjSize(w, h, final = true) { // đặt kích thước (pt), giữ nguyên tâm
-  const o = sizeTarget(), v = S.activeView; if (!o || !v || !(w > 0) || !(h > 0)) return;
-  const c = o.getCenterPoint();
+function updateSizeFields() {
+  const c = sizeCur(); if (!c) return;
+  const set = (id, v) => { const el = $(id); if (document.activeElement !== el) el.value = v; };
+  set('#pW', +(c.w * PT_CM).toFixed(2)); set('#pH', +(c.h * PT_CM).toFixed(2));
+  set('#pScale', Math.round(c.w / c.b.w * 1000) / 10);
+}
+function setObjSize(w, h, final = true) { // đặt kích thước (pt), giữ nguyên tâm (vùng chọn: giữ góc trên-trái)
+  const c = sizeCur(), v = S.activeView; if (!c || !(w > 0) || !(h > 0)) return;
+  if (c.s) { if (final) resizeSelBox(c.s.v, { ...c.s.box }, w, h); return; }
+  const o = c.o; if (!v) return;
+  const ct = o.getCenterPoint();
   o.set({ scaleX: (o.scaleX || 1) * w / o.getScaledWidth(), scaleY: (o.scaleY || 1) * h / o.getScaledHeight() });
-  o.setPositionByOrigin(c, 'center', 'center'); o.setCoords();
+  o.setPositionByOrigin(ct, 'center', 'center'); o.setCoords();
   v.fc.requestRenderAll(); if (final) syncView(v); updateSizeFields();
 }
 function onSizeInput(which, final) {
-  const o = sizeTarget(), b = S.sizeBase; if (!o || !b) return;
+  const c = sizeCur(); if (!c) return;
   const val = parseFloat($(which === 'w' ? '#pW' : which === 'h' ? '#pH' : '#pScale').value); if (!(val > 0)) return;
-  const w0 = o.getScaledWidth(), h0 = o.getScaledHeight(), lock = $('#pLock').checked;
+  const w0 = c.w, h0 = c.h, lock = $('#pLock').checked;
   let w = w0, h = h0;
-  if (which === 'scale') { w = b.w * val / 100; h = b.h * val / 100; }
+  if (which === 'scale') { w = c.b.w * val / 100; h = c.b.h * val / 100; }
   else if (which === 'w') { w = val / PT_CM; h = lock ? h0 * w / w0 : h0; }
   else { h = val / PT_CM; w = lock ? w0 * h / h0 : w0; }
   setObjSize(w, h, final);
