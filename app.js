@@ -63,6 +63,7 @@ function syncView(v) {
   v.fc.renderAll();
   v.page.objs = v.fc.toObject(PROPS).objects;
   commit(); drawThumbOverlay(v.page.id);
+  scheduleRegionCheck(v);
   // vừa có đối tượng 'dưới nội dung PDF' mà trang chưa tách lớp nền -> vẽ lại trang theo 2 lớp
   if (v.painted && !v.split && !v.splitTried && v.page.src && v.page.objs.some(o => o.under)) { v.splitTried = true; refreshPdfLayer(v); }
 }
@@ -403,7 +404,7 @@ async function makeFabric(v) {
   fc.on('object:added', e => { const o = e.target; if (uniStroke(o)) o.strokeUniform = true; else if (o && o.type === 'group') o.getObjects().forEach(x => { if (uniStroke(x)) x.strokeUniform = true; }); if (o && (o.kind === 'vector' || (o.type === 'group' && o.getObjects().every(x => x.kind === 'vector' || x.type === 'path')))) o.perPixelTargetFind = true; });
   const objs = await enliven(v.page.objs);
   objs.forEach(o => { if (o.styles) clearOcrMarks(o); fc.add(o); });
-  v.loading = false; fc.renderAll();
+  v.loading = false; fc.renderAll(); scheduleRegionCheck(v);
   applyToolTo(v); drawThumbOverlay(v.page.id); drawOcrFlags(v);
 }
 function curView() { const pg = S.pages[S.cur]; return pg && S.views.get(pg.id); }
@@ -2605,12 +2606,54 @@ async function textObjFor(v, T, a, glyphs) {
   if (g2) t.set({ stroke: hexC(g2.strokeColor || g2.color), strokeWidth: Math.round(g2.lw * 1000) / 1000, paintFirst: 'fill', strokeLineJoin: 'round' });
   return t;
 }
+/* Vùng nội dung gốc bị co giãn: nét kẻ / đường viền / đường kẻ tô mảnh bù ngược tỉ lệ → độ đậm giữ nguyên như bản gốc.
+   gx, gy = tỉ lệ co giãn của vùng theo chiều ngang / dọc màn hình; thin = cùng tỉ lệ đó theo trục của trang PDF */
+const regionScale = o => [Math.abs(o.scaleX || 1) * o.region.sc, Math.abs(o.scaleY || 1) * o.region.sc];
+function regionThin(r, gx, gy) {
+  if (Math.abs(gx - 1) < 0.005 && Math.abs(gy - 1) < 0.005) return null;
+  const swap = r.R === 90 || r.R === 270; return { sx: swap ? gy : gx, sy: swap ? gx : gy };
+}
+async function regionRender(r, gx, gy) { // ảnh hiển thị của vùng, nét đã bù tỉ lệ
+  const tmp = await L.PDFDocument.create();
+  const [cp] = await tmp.copyPages(await getLib(r.src), [r.index]); tmp.addPage(cp);
+  TextOps.strip(tmp, cp, await prepRegions(tmp, r.del, r.imgEdits), r.rm, regionThin(r, gx, gy));
+  const p = await (await pdfjsLib.getDocument({ data: await tmp.save() }).promise).getPage(1);
+  const b = r.box, sc = Math.max(2, Math.min(8, Math.sqrt(12e6 / Math.max(1, b.w * b.h))));
+  const c = document.createElement('canvas'); c.width = Math.max(1, Math.ceil(b.w * sc)); c.height = Math.max(1, Math.ceil(b.h * sc));
+  await p.render({ canvasContext: c.getContext('2d'), viewport: p.getViewport({ scale: sc, rotation: r.R, offsetX: -b.x * sc, offsetY: -b.y * sc }), background: 'rgba(0,0,0,0)' }).promise;
+  return { url: c.toDataURL('image/png'), sc };
+}
+const regionBusy = new WeakSet();
+async function regionRefresh(v, o) {
+  const r = o.region; if (!r || !r.box || !S.sources[r.src] || o.group || regionBusy.has(o)) return;
+  const [gx, gy] = regionScale(o), t = r.thin || [1, 1];
+  if (Math.abs(gx / t[0] - 1) < 0.01 && Math.abs(gy / t[1] - 1) < 0.01) return;
+  regionBusy.add(o);
+  try {
+    const { url, sc } = await regionRender(r, gx, gy);
+    if (!o.canvas || o.group) return;
+    const [gx2, gy2] = regionScale(o); if (Math.abs(gx2 / gx - 1) > 0.001 || Math.abs(gy2 / gy - 1) > 0.001) return; // đã co giãn tiếp → lần kiểm sau làm lại
+    const ct = o.getCenterPoint();
+    await new Promise(res => o.setSrc(url, res));
+    o.region = { ...r, sc, thin: [gx, gy] };
+    o.set({ scaleX: Math.sign(o.scaleX || 1) * gx / sc, scaleY: Math.sign(o.scaleY || 1) * gy / sc });
+    o.setPositionByOrigin(ct, 'center', 'center'); o.setCoords();
+    v.fc.requestRenderAll();
+    if (!v.loading) { v.page.objs = v.fc.toObject(PROPS).objects; S.snap = snapshot(); drawThumbOverlay(v.page.id); } // không tạo bước hoàn tác riêng
+  } catch (e) { console.warn('vùng: bù nét', e); }
+  finally { regionBusy.delete(o); }
+}
+function scheduleRegionCheck(v) {
+  clearTimeout(v.regionT);
+  v.regionT = setTimeout(() => { if (v.fc) for (const o of v.fc.getObjects()) if (o.kind === 'region') regionRefresh(v, o); }, 250);
+}
 async function drawRegion(out, page, o, ctx) {
-  const r = o.region, key = r.src + '|' + r.index + '|' + JSON.stringify(r.del || []) + '|' + JSON.stringify(r.rm || {}) + '|' + JSON.stringify(r.imgEdits || []);
+  const r = o.region, thin = regionThin(r, ...regionScale(o));
+  const key = r.src + '|' + r.index + '|' + JSON.stringify(r.del || []) + '|' + JSON.stringify(r.rm || {}) + '|' + JSON.stringify(r.imgEdits || []) + '|' + JSON.stringify(thin);
   if (!ctx.regionPages[key]) {
     const tmp = await L.PDFDocument.create();
     const [cp] = await tmp.copyPages(await getLib(r.src), [r.index]); tmp.addPage(cp);
-    TextOps.strip(tmp, cp, await prepRegions(tmp, r.del, r.imgEdits), r.rm);
+    TextOps.strip(tmp, cp, await prepRegions(tmp, r.del, r.imgEdits), r.rm, thin);
     ctx.regionPages[key] = cp;
   }
   const sp = ctx.regionPages[key];

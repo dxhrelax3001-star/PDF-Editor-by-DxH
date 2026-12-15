@@ -208,7 +208,7 @@ const TextOps = (() => {
       if (!fcache.has(name)) fcache.set(name, fontInfo(fontsDict instanceof P.PDFDict ? fontsDict.lookup(N(name)) : null));
       return fcache.get(name);
     };
-    let gs = { ctm: ctm0.slice(), fill: fill0.slice(), stroke: [0, 0, 0], fa: 1, sa: 1, lw: 1, cap: 0, join: 0, dash: [], Tc: 0, Tw: 0, Th: 1, TL: 0, font: null, Tfs: 0, rise: 0, mode: 0 };
+    let gs = { ctm: ctm0.slice(), fill: fill0.slice(), stroke: [0, 0, 0], fa: 1, sa: 1, lw: opt.lw0 != null ? opt.lw0 : 1, cap: 0, join: 0, dash: [], Tc: 0, Tw: 0, Th: 1, TL: 0, font: null, Tfs: 0, rise: 0, mode: 0 };
     const stack = []; let Tm = [1, 0, 0, 1, 0, 0], Tlm = [1, 0, 0, 1, 0, 0];
     const edits = [], hits = [];
     const marks = []; let suppress = 0; // khối BDC..EMC đang bị xoá
@@ -280,7 +280,9 @@ const TextOps = (() => {
         const M = m.length === 6 && m.every(x => typeof x === 'number') ? m : [1, 0, 0, 1, 0, 0];
         const fres = xo.dict.lookup(N('Resources')) || res;
         let fbytes; try { fbytes = streamBytes(xo); } catch (e) { return; }
+        const lw0 = opt.lw0; opt.lw0 = gs.lw; // Form XObject thừa hưởng độ dày nét đang đặt
         const sub = exec(doc, fbytes, fres, mul(M, gs.ctm), gs.fill, opt, depth + 1);
+        opt.lw0 = lw0;
         hits.push(...sub.hits);
         if (opt.strip && sub.edits.length && ref instanceof P.PDFRef) {
           const ns = doc.context.flateStream(applyEdits(fbytes, sub.edits));
@@ -349,6 +351,28 @@ const TextOps = (() => {
       if (ri >= 0) {
         hits.push({ vec: true, ri });
         edits.push({ start: pth.start, end: op.end, text: pth.clip ? ' ' + latin1(bytes, pth.start, op.start) + ' n ' : ' ' });
+      } else if (opt.thin && !pth.clip) thinPath(pth, op, stroke, fill, bb);
+    }
+    /* opt.thin = { sx, sy }: nội dung sẽ bị co giãn sx (ngang) × sy (dọc) theo trục trang → bù trước để nét kẻ giữ nguyên độ dày:
+       - nét viền: đặt độ dày = lw / tỉ lệ (đường ngang theo sy, đường đứng theo sx, còn lại trung bình)
+       - mảng tô mảnh (đường kẻ vẽ bằng hình chữ nhật tô kín, ≤ 3pt): ép phần dày lại quanh tâm của nó */
+    function thinPath(pth, op, stroke, fill, bb) {
+      const { sx, sy } = opt.thin, w = bb.x1 - bb.x0, h = bb.y1 - bb.y0;
+      if (stroke) {
+        const k = h < w * 0.25 ? sy : w < h * 0.25 ? sx : Math.sqrt(sx * sy);
+        if (!(k > 0) || Math.abs(k - 1) < 0.005) return;
+        edits.push({ start: pth.start, end: pth.start, text: ` ${fmt(gs.lw / k)} w ` });
+        edits.push({ start: op.end, end: op.end, text: ` ${fmt(gs.lw)} w ` });
+      } else if (fill) {
+        let D = null;
+        if (h <= 3 && w > h * 3 && Math.abs(sy - 1) > 0.005) { const c = (bb.y0 + bb.y1) / 2; D = [1, 0, 0, 1 / sy, 0, c - c / sy]; }
+        else if (w <= 3 && h > w * 3 && Math.abs(sx - 1) > 0.005) { const c = (bb.x0 + bb.x1) / 2; D = [1 / sx, 0, 0, 1, c - c / sx, 0]; }
+        if (!D) return;
+        const C = gs.ctm, det = C[0] * C[3] - C[1] * C[2]; if (!det) return;
+        const Ci = [C[3] / det, -C[1] / det, -C[2] / det, C[0] / det, (C[2] * C[5] - C[3] * C[4]) / det, (C[1] * C[4] - C[0] * C[5]) / det];
+        const Lm = mul(mul(C, D), Ci); // cm mới: CTM' = Lm·CTM = CTM·D (D tính theo toạ độ trang)
+        edits.push({ start: pth.start, end: pth.start, text: ` q ${Lm.map(fmt).join(' ')} cm ` });
+        edits.push({ start: op.end, end: op.end, text: ' Q ' });
       }
     }
     function setExtGState(name) {
@@ -425,12 +449,12 @@ const TextOps = (() => {
     return { wm: col.wm, wmAnnots: watermarkAnnots(page, false), layers: col.layers };
   }
   /* Xoá thật các ký tự / ảnh / nét vẽ trong vùng, hình mờ, lớp khỏi trang (kể cả trong Form XObject) */
-  function strip(doc, page, regions, rm) {
+  function strip(doc, page, regions, rm, thin) {
     regions = regions || [];
     // vùng {clip:true}: cắt bỏ (không vẽ) mọi thứ trong khung — phần nét vẽ / ảnh nằm vắt qua khung cũng bị cắt sạch
     const clips = regions.filter(r => r.clip); regions = regions.filter(r => !r.clip);
-    if (!regions.length && !clips.length && !rmActive(rm)) return 0;
-    const { bytes, edits, hits } = run(doc, page, { regions, rm, strip: true });
+    if (!regions.length && !clips.length && !rmActive(rm) && !thin) return 0;
+    const { bytes, edits, hits } = run(doc, page, { regions, rm, strip: true, thin });
     if (edits.length || clips.length) {
       let out = edits.length ? applyEdits(bytes, edits) : bytes;
       if (clips.length) {
