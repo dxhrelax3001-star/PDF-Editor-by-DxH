@@ -42,7 +42,48 @@ const baseName = () => S.fileName.replace(/\.pdf$/i, '');
 let toastT;
 function toast(msg, ms = 2200) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms); }
 function busy(on, msg) { $('#busy').hidden = !on; if (msg) $('#busyMsg').textContent = msg; }
-function downloadBlob(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+function anchorDownload(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+/* Tải xuống: mở hộp thoại chọn nơi lưu (File System Access API); trình duyệt không hỗ trợ → tải kiểu cũ vào thư mục Tải về */
+const SAVE_TYPES = {
+  pdf: ['Tài liệu PDF', 'application/pdf'], png: ['Ảnh PNG', 'image/png'], jpg: ['Ảnh JPEG', 'image/jpeg'], jpeg: ['Ảnh JPEG', 'image/jpeg'],
+  webp: ['Ảnh WebP', 'image/webp'], gif: ['Ảnh GIF', 'image/gif'], zip: ['File nén ZIP', 'application/zip'],
+  docx: ['Tài liệu Word', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+  xlsx: ['Bảng tính Excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+};
+const canPickSave = () => !!(window.showSaveFilePicker && window.isSecureContext);
+function pickSaveHandle(name) {
+  const ext = (String(name).match(/\.([a-z0-9]+)$/i) || [])[1]; const t = ext && SAVE_TYPES[ext.toLowerCase()];
+  return showSaveFilePicker({ suggestedName: name, ...(t ? { types: [{ description: t[0], accept: { [t[1]]: ['.' + ext.toLowerCase()] } }] } : {}) });
+}
+async function writeHandle(h, blob) { const w = await h.createWritable(); await w.write(blob); await w.close(); toast('Đã lưu ' + h.name); }
+/* hết "lượt bấm" của người dùng (tạo file lâu) → trình duyệt chặn mở hộp thoại: hiện nút để bấm lại */
+function askPickSave(name) {
+  return new Promise(res => {
+    const box = document.createElement('div');
+    box.style.cssText = 'position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:99999;background:#1f2937;color:#fff;padding:10px 12px;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.3);display:flex;gap:10px;align-items:center;font:14px system-ui,sans-serif';
+    box.innerHTML = '<span>File đã sẵn sàng</span><button style="background:#2563eb;color:#fff;border:0;border-radius:6px;padding:6px 12px;cursor:pointer">Chọn nơi lưu…</button><button style="background:transparent;color:#cbd5e1;border:0;cursor:pointer">Huỷ</button>';
+    box.querySelector('span').textContent = '“' + name + '” đã sẵn sàng';
+    const [ok, no] = box.querySelectorAll('button');
+    const done = v => { box.remove(); res(v); };
+    ok.onclick = () => pickSaveHandle(name).then(done, e => done(e.name === 'AbortError' ? null : 'fallback'));
+    no.onclick = () => done(null);
+    document.body.appendChild(box);
+  });
+}
+async function downloadBlob(blob, name) {
+  if (canPickSave()) {
+    let h;
+    try { h = await pickSaveHandle(name); }
+    catch (e) {
+      if (e.name === 'AbortError') return false;
+      if (e.name === 'SecurityError' || e.name === 'NotAllowedError') h = await askPickSave(name);
+      else { console.warn(e); h = 'fallback'; }
+      if (!h) return false;
+    }
+    if (h !== 'fallback') { try { await writeHandle(h, blob); return true; } catch (e) { console.warn(e); } }
+  }
+  anchorDownload(blob, name); return true;
+}
 const readAsDataURL = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f); });
 const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
 const enliven = objs => new Promise(ok => fabric.util.enlivenObjects(objs || [], r => ok(r)));
@@ -3377,13 +3418,24 @@ async function savePdf(saveAs = false) {
       return;
     } catch (e) { if (e.name === 'AbortError') return; console.warn(e); S.handle = null; }
   }
-  downloadBlob(new Blob([bytes], { type: 'application/pdf' }), S.fileName); S.dirty = false; updateUI();
+  if (await downloadBlob(new Blob([bytes], { type: 'application/pdf' }), S.fileName)) { S.dirty = false; updateUI(); }
 }
 async function downloadPdf() {
   if (!S.pages.length) return; finishEditing();
+  // mở hộp thoại chọn nơi lưu NGAY khi bấm (còn "lượt bấm"), rồi mới tạo PDF
+  let h = null;
+  if (canPickSave()) {
+    try { h = await pickSaveHandle(S.fileName); }
+    catch (e) { if (e.name === 'AbortError') return; console.warn(e); }
+  }
   busy(true, 'Đang tạo PDF…');
-  try { const bytes = await buildPdf(undefined, { final: true }); downloadBlob(new Blob([bytes], { type: 'application/pdf' }), S.fileName); S.dirty = false; updateUI(); }
-  catch (e) { console.error(e); alert('Lỗi khi tạo PDF: ' + e.message); } finally { busy(false); }
+  let bytes;
+  try { bytes = await buildPdf(undefined, { final: true }); }
+  catch (e) { console.error(e); busy(false); return alert('Lỗi khi tạo PDF: ' + e.message); }
+  busy(false);
+  const blob = new Blob([bytes], { type: 'application/pdf' });
+  if (h) { try { await writeHandle(h, blob); S.dirty = false; updateUI(); return; } catch (e) { console.warn(e); } }
+  if (await downloadBlob(blob, S.fileName)) { S.dirty = false; updateUI(); }
 }
 async function printPdf() {
   if (!S.pages.length) return; finishEditing();
