@@ -143,8 +143,8 @@ const PdfRecent = (() => {
         for (const id of d.srcIds || []) {
           if (S.sources[id]) continue;
           const s = await get('srcs', id); if (!s) continue;
-          const js = await pdfjsLib.getDocument({ data: s.bytes.slice() }).promise.catch(async e => {
-            if (e && e.name === 'PasswordException') { const pw = prompt(`"${s.name}" có mật khẩu. Nhập mật khẩu để khôi phục:`); if (pw == null) throw e; return pdfjsLib.getDocument({ data: s.bytes.slice(), password: pw }).promise; }
+          const js = await pdfjsLib.getDocument({ isEvalSupported: false, data: s.bytes.slice() }).promise.catch(async e => {
+            if (e && e.name === 'PasswordException') { const pw = prompt(`"${s.name}" có mật khẩu. Nhập mật khẩu để khôi phục:`); if (pw == null) throw e; return pdfjsLib.getDocument({ isEvalSupported: false, data: s.bytes.slice(), password: pw }).promise; }
             throw e;
           });
           S.sources[id] = { bytes: s.bytes, js, lib: null, name: s.name };

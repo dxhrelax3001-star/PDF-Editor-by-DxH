@@ -200,6 +200,8 @@ http.createServer((req, res) => {
   }
 
   const file = path.join(ROOT, p);
+  // không cho tải thư mục / file ẩn (.git, .github…), kể cả tên ngắn của Windows (GIT~1) và luồng phụ NTFS (:)
+  if (path.relative(ROOT, file).split(path.sep).some(s => /^\.|[~:]/.test(s))) { res.writeHead(404); return res.end('Not found'); }
   // thư mục thử nghiệm / log chỉ mở cho máy này (không qua link Internet)
   const local = fromLoopback(req) && /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.headers.host || '') && !req.headers['tailscale-funnel-request'] && !req.headers['x-forwarded-for'];
   // chủ máy: mở trên máy này, kể cả qua link Internet (IP Tailscale của chính máy này)

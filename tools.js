@@ -187,7 +187,7 @@ const PdfTools = (() => {
       const mode = m.querySelector('input[name=cm]:checked').value, mm = x => (+x || 0) * 72 / 25.4;
       finishEditing(); busy(true, 'Đang dựng lại trang…');
       try {
-        const src = await L.PDFDocument.load(await buildPdf(pages)), js = await pdfjsLib.getDocument({ data: await src.save() }).promise;
+        const src = await L.PDFDocument.load(await buildPdf(pages)), js = await pdfjsLib.getDocument({ isEvalSupported: false, data: await src.save() }).promise;
         const out = await L.PDFDocument.create();
         for (let i = 0; i < pages.length; i++) {
           const p = await js.getPage(i + 1), vp = p.getViewport({ scale: 1 }), w = vp.width, h = vp.height;

@@ -172,13 +172,14 @@ async function addPdfSource(bytes, name) {
   try { const b2 = await repairFonts(bytes); if (b2 !== bytes) { bytes = b2; toast(`"${name}" có phông nhúng bị hỏng (${S.fontFixed.join(', ').replace(/\//g, '')}) — đã tự thay bằng Arial để chữ hiện đúng`, 6000); } } catch (e) { console.warn('repairFonts', e); }
   const id = nid('s');
   const js = await pdfjsLib.getDocument({
+    isEvalSupported: false, // CVE-2024-4367: không cho PDF lạ chạy mã qua phông
     data: bytes.slice(),
     password: undefined,
   }).promise.catch(async e => {
     if (e && e.name === 'PasswordException') {
       const pw = prompt(`"${name}" có mật khẩu. Nhập mật khẩu để mở:`);
       if (pw == null) throw new Error('Đã huỷ');
-      return pdfjsLib.getDocument({ data: bytes.slice(), password: pw }).promise;
+      return pdfjsLib.getDocument({ isEvalSupported: false, data: bytes.slice(), password: pw }).promise;
     }
     throw e;
   });
@@ -241,7 +242,7 @@ function getJsPage(pg) {
       const d = await L.PDFDocument.create();
       const [cp] = await d.copyPages(await getLib(pg.src), [pg.index]); d.addPage(cp);
       TextOps.strip(d, cp, await prepRegions(d, pg.del, pg.imgEdits), pg.rm);
-      const js = await pdfjsLib.getDocument({ data: await d.save() }).promise;
+      const js = await pdfjsLib.getDocument({ isEvalSupported: false, data: await d.save() }).promise;
       return js.getPage(1);
     })());
     if (derived.size > 40) { const k = derived.keys().next().value; derived.get(k).then(p => p.cleanup && p.cleanup()).catch(() => {}); derived.delete(k); }
@@ -408,7 +409,7 @@ async function getJsLayers(pg) {
       const pre = new TextEncoder().encode(TextOps.reopenPrefix(sp)), rest = sp.bytes.subarray(sp.offset);
       const all = new Uint8Array(pre.length + rest.length); all.set(pre); all.set(rest, pre.length);
       b.node.set(C, d2.context.register(d2.context.flateStream(all)));
-      const js = await pdfjsLib.getDocument({ data: await d2.save() }).promise;
+      const js = await pdfjsLib.getDocument({ isEvalSupported: false, data: await d2.save() }).promise;
       return { bg: await js.getPage(1), fg: await js.getPage(2) };
     } catch (e) { console.warn('layers', e); return null; }
   })());
@@ -2555,7 +2556,7 @@ async function strippedJsPage(pg, del) {
   const tmp = await L.PDFDocument.create();
   const [cp] = await tmp.copyPages(await getLib(pg.src), [pg.index]); tmp.addPage(cp);
   TextOps.strip(tmp, cp, await prepRegions(tmp, del, pg.imgEdits || []), pg.rm || null);
-  const doc = await pdfjsLib.getDocument({ data: await tmp.save() }).promise;
+  const doc = await pdfjsLib.getDocument({ isEvalSupported: false, data: await tmp.save() }).promise;
   return doc.getPage(1);
 }
 /* các dòng chữ gốc nằm gọn trong khung → ô chữ (dạng JSON của fabric) + vùng xoá chữ đó khỏi phần hình */
@@ -2658,7 +2659,7 @@ async function regionRender(r, gx, gy) { // ảnh hiển thị của vùng, nét
   const tmp = await L.PDFDocument.create();
   const [cp] = await tmp.copyPages(await getLib(r.src), [r.index]); tmp.addPage(cp);
   TextOps.strip(tmp, cp, await prepRegions(tmp, r.del, r.imgEdits), r.rm, regionThin(r, gx, gy));
-  const p = await (await pdfjsLib.getDocument({ data: await tmp.save() }).promise).getPage(1);
+  const p = await (await pdfjsLib.getDocument({ isEvalSupported: false, data: await tmp.save() }).promise).getPage(1);
   const b = r.box, sc = Math.max(2, Math.min(8, Math.sqrt(12e6 / Math.max(1, b.w * b.h))));
   const c = document.createElement('canvas'); c.width = Math.max(1, Math.ceil(b.w * sc)); c.height = Math.max(1, Math.ceil(b.h * sc));
   await p.render({ canvasContext: c.getContext('2d'), viewport: p.getViewport({ scale: sc, rotation: r.R, offsetX: -b.x * sc, offsetY: -b.y * sc }), background: 'rgba(0,0,0,0)' }).promise;

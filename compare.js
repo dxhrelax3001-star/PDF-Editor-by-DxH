@@ -18,7 +18,7 @@ const PdfCompare = (() => {
     const cur = i === S.docIdx, pages = cur ? S.pages : S.docs[i].pages, name = cur ? S.fileName : S.docs[i].fileName;
     if (cur) finishEditing();
     const bytes = await buildPdf(pages);
-    return { name: name + (cur && S.dirty ? ' (đang sửa)' : ''), js: await pdfjsLib.getDocument({ data: bytes }).promise };
+    return { name: name + (cur && S.dirty ? ' (đang sửa)' : ''), js: await pdfjsLib.getDocument({ isEvalSupported: false, data: bytes }).promise };
   }
   const pickFile = () => new Promise(ok => {
     const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'application/pdf,.pdf';
@@ -159,7 +159,7 @@ const PdfCompare = (() => {
     sel.insertBefore(o, sel.querySelector('option[value=file]')); sel.value = o.value;
     M.files = M.files || {}; M.files[o.value] = src; M.B = src; restart();
   }
-  const fileSrc = async f => { try { return { name: f.name, js: await pdfjsLib.getDocument({ data: new Uint8Array(await f.arrayBuffer()) }).promise }; } catch (e) { alert('Không mở được file: ' + (e.message || e)); return null; } };
+  const fileSrc = async f => { try { return { name: f.name, js: await pdfjsLib.getDocument({ isEvalSupported: false, data: new Uint8Array(await f.arrayBuffer()) }).promise }; } catch (e) { alert('Không mở được file: ' + (e.message || e)); return null; } };
   /* ---------- 21. ghép cặp trang khi 2 bản lệch trang (thêm / bớt trang ở giữa) ----------
      Mỗi trang → "dấu vân" = lưới 32×44 độ phủ mực (vẽ nhỏ 200px). Khoảng cách 2 trang = Σ|a−b| / Σ(a+b) (0 = giống hệt, 1 = khác hẳn).
      Ghép theo thứ tự bằng quy hoạch động (như so sánh văn bản): ghép 2 trang tốn đúng khoảng cách, bỏ lẻ 1 trang tốn GAP
