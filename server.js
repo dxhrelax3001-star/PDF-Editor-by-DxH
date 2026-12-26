@@ -171,7 +171,9 @@ function readVisits() {
 }
 
 http.createServer((req, res) => {
-  let p = decodeURIComponent(req.url.split('?')[0]);
+  let p;
+  try { p = decodeURIComponent(req.url.split('?')[0]); } catch (e) { p = '\0'; } // đường dẫn sai kiểu (vd /%) → báo 400, không để máy chủ tắt
+  if (p.includes('\0')) { res.writeHead(400); return res.end('Bad request'); }
   if (p === '/') p = '/index.html';
 
   if (p === '/fonts/fetch') { // tải 1 họ phông miễn phí từ Google Fonts khi tài liệu cần
