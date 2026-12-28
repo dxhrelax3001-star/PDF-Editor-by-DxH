@@ -2715,6 +2715,15 @@ fabric.Object.prototype.render = function (ctx) {
   if (this.under && this.canvas && this.canvas._mainView && ctx === this.canvas.contextContainer) return; // vẽ ở lớp dưới
   return _render.call(this, ctx);
 };
+/* Nét gốc tách từ PDF: hiển thị tối thiểu 1 điểm ảnh màn hình như pdf.js, không thì nét mảnh hơn 1 điểm ảnh bị mờ xám ngay khi chọn.
+   Chỉ đổi lúc vẽ, strokeWidth thật (khi xuất PDF) giữ nguyên. */
+const _setStrokeStyles = fabric.Object.prototype._setStrokeStyles;
+fabric.Object.prototype._setStrokeStyles = function (ctx, decl) {
+  _setStrokeStyles.call(this, ctx, decl);
+  if (this.kind !== 'vector') return;
+  const m = ctx.getTransform(), k = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c));
+  if (k > 0 && ctx.lineWidth * k < 1) ctx.lineWidth = 1 / k;
+};
 /* Chữ sửa trên bản scan (ocrBlur = độ nhoè, point): vẽ nhoè đúng như chữ trong ảnh scan cho khỏi "sắc" khác hẳn chữ xung quanh.
    Đang gõ thì vẽ nét rõ để dễ sửa. */
 /* Không co giãn cặp chữ (kerning): PDF đặt từng chữ theo đúng bề rộng của nó, không tự kerning như trình duyệt →
