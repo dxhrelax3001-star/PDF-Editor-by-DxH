@@ -17,7 +17,7 @@ const nid = p => p + (++uid).toString(36) + Math.random().toString(36).slice(2, 
 const S = {
   sources: {},          // id -> { bytes, js (pdf.js doc), lib (pdf-lib doc), name }
   pages: [],            // { id, src, index, baseRot, rot, w, h, objs }
-  zoom: 1, tool: 'select', fileName: 'tai-lieu.pdf', handle: null,
+  zoom: 1, tool: 'select', fileName: 'tai-lieu.pdf', handle: null, srcHandle: null, fromPdf: false,
   undo: [], redo: [], snap: '[]', dirty: false,
   cur: 0, sel: new Set(), views: new Map(), thumbs: new Map(), activeView: null, clip: null,
   style: { color: '#d32f2f', hl: '#ffeb3b', fill: '', stroke: 2, font: 'Arial', size: 16, bold: false, italic: false, align: 'left', opacity: 1 },
@@ -51,9 +51,18 @@ const SAVE_TYPES = {
   xlsx: ['Bảng tính Excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
 };
 const canPickSave = () => !!(window.showSaveFilePicker && window.isSecureContext);
+/* Hộp thoại lưu mở sẵn ở thư mục của file đang sửa: handle = file đã lưu, srcHandle = file vừa mở */
 function pickSaveHandle(name) {
   const ext = (String(name).match(/\.([a-z0-9]+)$/i) || [])[1]; const t = ext && SAVE_TYPES[ext.toLowerCase()];
-  return showSaveFilePicker({ suggestedName: name, ...(t ? { types: [{ description: t[0], accept: { [t[1]]: ['.' + ext.toLowerCase()] } }] } : {}) });
+  const opt = { suggestedName: name, ...(t ? { types: [{ description: t[0], accept: { [t[1]]: ['.' + ext.toLowerCase()] } }] } : {}) }, at = S.handle || S.srcHandle;
+  if (!at) return showSaveFilePicker(opt);
+  return showSaveFilePicker({ ...opt, startIn: at }).catch(e => { if (e.name !== 'TypeError') throw e; return showSaveFilePicker(opt); });
+}
+/* Tên gợi ý khi lưu thành file mới: "A.pdf" → "A (2).pdf" → "A (3).pdf" (không đè file gốc); tài liệu tự tạo / ghép thì giữ tên */
+function newFileName() {
+  if (!S.handle && !S.fromPdf) return S.fileName;
+  const b = baseName(), m = b.match(/^(.*\S)\s*\((\d{1,2})\)$/);
+  return (m ? `${m[1]} (${+m[2] + 1})` : `${b} (2)`) + '.pdf';
 }
 async function writeHandle(h, blob) { const w = await h.createWritable(); await w.write(blob); await w.close(); toast('Đã lưu ' + h.name); }
 /* hết "lượt bấm" của người dùng (tạo file lâu) → trình duyệt chặn mở hộp thoại: hiện nút để bấm lại */
@@ -262,9 +271,9 @@ async function filesToPages(files) {
   return pages;
 }
 /* ---------------- nhiều tài liệu trong cùng cửa sổ (thanh tab) ---------------- */
-const DOC_KEYS = ['pages', 'undo', 'redo', 'snap', 'dirty', 'fileName', 'handle', 'zoom', 'fit', 'cur', 'sel', 'outline'];
+const DOC_KEYS = ['pages', 'undo', 'redo', 'snap', 'dirty', 'fileName', 'handle', 'srcHandle', 'fromPdf', 'zoom', 'fit', 'cur', 'sel', 'outline'];
 S.docs = []; S.docIdx = -1;
-function emptyDoc() { return { id: nid('d'), pages: [], undo: [], redo: [], snap: '[]', dirty: false, fileName: 'tai-lieu.pdf', handle: null, zoom: 1, cur: 0, sel: new Set(), scrollTop: 0, outline: null }; }
+function emptyDoc() { return { id: nid('d'), pages: [], undo: [], redo: [], snap: '[]', dirty: false, fileName: 'tai-lieu.pdf', handle: null, srcHandle: null, fromPdf: false, zoom: 1, cur: 0, sel: new Set(), scrollTop: 0, outline: null }; }
 function saveDoc() {
   const d = S.docs[S.docIdx]; if (!d) return;
   finishEditing();
@@ -305,15 +314,16 @@ function renderDocTabs() {
   add.onclick = () => openPicker();
   box.appendChild(add);
 }
-async function openFiles(files, replace) {
+async function openFiles(files, replace, handles) { // handles: "tay cầm" file (hoặc promise) → biết thư mục để lưu về đúng chỗ
   files = [...files]; if (!files.length) return;
   busy(true, 'Đang mở…');
   try {
     const pages = await filesToPages(files);
     if (!pages.length) return;
     if (replace) {
+      const hs = ((await handles) || []).filter(Boolean);
       if (S.pages.length) addDocTab(); // mở trong tab mới, giữ tài liệu đang mở
-      S.pages = pages; S.handle = null; S.sel = new Set(); S.cur = 0;
+      S.pages = pages; S.handle = null; S.srcHandle = hs[0] || null; S.fromPdf = files.length === 1 && /\.pdf$/i.test(files[0].name); S.sel = new Set(); S.cur = 0;
       S.fileName = files.length === 1 ? files[0].name.replace(/\.[^.]+$/, '') + '.pdf' : 'tai-lieu-ghep.pdf';
       S.zoom = fitZoom(); S.fit = true; rebuild(); resetHistory(); updateUI();
       $('#viewer').scrollTop = 0;
@@ -330,7 +340,7 @@ async function openFiles(files, replace) {
 function openPicker() { if (window.PdfRecent) PdfRecent.open(); else $('#fileOpen').click(); }
 function newDoc() {
   if (S.pages.length) addDocTab();
-  S.pages = [blankPage()]; S.handle = null; S.fileName = 'tai-lieu-moi.pdf'; S.sel = new Set(); S.cur = 0;
+  S.pages = [blankPage()]; S.handle = null; S.srcHandle = null; S.fromPdf = false; S.fileName = 'tai-lieu-moi.pdf'; S.sel = new Set(); S.cur = 0;
   S.zoom = fitZoom(); S.fit = true; rebuild(); resetHistory(); updateUI();
 }
 
@@ -2442,7 +2452,7 @@ function pastePages() {
   const copies = S.clip.pages.map(p => ({ ...JSON.parse(JSON.stringify(p)), id: nid('p') }));
   const at = S.pages.length ? S.cur + 1 : 0;
   S.pages.splice(at, 0, ...copies);
-  if (S.pages.length === copies.length) { S.fileName = 'tai-lieu-moi.pdf'; S.zoom = fitZoom(); }
+  if (S.pages.length === copies.length) { S.fileName = 'tai-lieu-moi.pdf'; S.handle = S.srcHandle = null; S.fromPdf = false; S.zoom = fitZoom(); }
   rebuild(); commit(); scrollToPage(at);
   toast(`Đã dán ${copies.length} trang`);
 }
@@ -3414,28 +3424,28 @@ async function buildPdf(list = S.pages, opts = {}) { // opts.final: bản lưu c
 function finishEditing() { for (const v of S.views.values()) { const a = v.fc && v.fc.getActiveObject(); if (a && a.isEditing) a.exitEditing(); } }
 async function savePdf(saveAs = false) {
   if (!S.pages.length) return;
-  finishEditing();
+  finishEditing(); const name = newFileName();
   busy(true, 'Đang tạo PDF…');
   let bytes;
   try { bytes = await buildPdf(undefined, { final: true }); } catch (e) { console.error(e); busy(false); return alert('Lỗi khi tạo PDF: ' + e.message); }
   busy(false);
   if (window.showSaveFilePicker) {
     try {
-      if (!S.handle || saveAs) S.handle = await showSaveFilePicker({ suggestedName: S.fileName, types: [{ description: 'Tài liệu PDF', accept: { 'application/pdf': ['.pdf'] } }] });
+      if (!S.handle || saveAs) S.handle = await pickSaveHandle(name);
       const w = await S.handle.createWritable(); await w.write(bytes); await w.close();
       S.fileName = S.handle.name; S.dirty = false; updateUI(); toast('Đã lưu ' + S.handle.name);
       if (window.PdfRecent) PdfRecent.add([S.handle]);
       return;
     } catch (e) { if (e.name === 'AbortError') return; console.warn(e); S.handle = null; }
   }
-  if (await downloadBlob(new Blob([bytes], { type: 'application/pdf' }), S.fileName)) { S.dirty = false; updateUI(); }
+  if (await downloadBlob(new Blob([bytes], { type: 'application/pdf' }), name)) { S.dirty = false; updateUI(); }
 }
 async function downloadPdf() {
-  if (!S.pages.length) return; finishEditing();
+  if (!S.pages.length) return; finishEditing(); const name = newFileName();
   // mở hộp thoại chọn nơi lưu NGAY khi bấm (còn "lượt bấm"), rồi mới tạo PDF
   let h = null;
   if (canPickSave()) {
-    try { h = await pickSaveHandle(S.fileName); }
+    try { h = await pickSaveHandle(name); }
     catch (e) { if (e.name === 'AbortError') return; console.warn(e); }
   }
   busy(true, 'Đang tạo PDF…');
@@ -3445,7 +3455,7 @@ async function downloadPdf() {
   busy(false);
   const blob = new Blob([bytes], { type: 'application/pdf' });
   if (h) { try { await writeHandle(h, blob); S.dirty = false; updateUI(); return; } catch (e) { console.warn(e); } }
-  if (await downloadBlob(blob, S.fileName)) { S.dirty = false; updateUI(); }
+  if (await downloadBlob(blob, name)) { S.dirty = false; updateUI(); }
 }
 async function printPdf() {
   if (!S.pages.length) return; finishEditing();
@@ -3646,7 +3656,8 @@ function bind() {
   window.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('dragover'); });
   window.addEventListener('drop', e => {
     if (!e.dataTransfer.files.length) return; e.preventDefault(); document.body.classList.remove('dragover');
-    openFiles(e.dataTransfer.files, true);
+    const its = [...e.dataTransfer.items].filter(it => it.kind === 'file' && it.getAsFileSystemHandle); // phải lấy tay cầm ngay trong sự kiện
+    openFiles(e.dataTransfer.files, true, Promise.all(its.map(it => it.getAsFileSystemHandle().catch(() => null))));
   });
 
   // bảng thuộc tính

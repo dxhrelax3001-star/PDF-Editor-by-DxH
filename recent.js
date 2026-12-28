@@ -42,7 +42,7 @@ const PdfRecent = (() => {
     try { hs = await showOpenFilePicker({ multiple: true, types: [{ description: 'PDF hoặc ảnh', accept: { 'application/pdf': ['.pdf'], 'image/*': ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp'] } }] }); }
     catch (e) { if (e.name !== 'AbortError') { console.warn(e); $('#fileOpen').click(); } return; }
     const files = await Promise.all(hs.map(h => h.getFile()));
-    await openFiles(files, true); add(hs);
+    await openFiles(files, true, hs); add(hs);
   }
   async function openRecent(i) {
     const L0 = await list(), e = L0[i]; if (!e) return;
@@ -51,7 +51,7 @@ const PdfRecent = (() => {
       if (p !== 'granted') p = await e.handle.requestPermission({ mode: 'read' });
       if (p !== 'granted') return toast('Chưa được phép đọc lại file này');
       const f = await e.handle.getFile();
-      await openFiles([f], true); add([e.handle]);
+      await openFiles([f], true, [e.handle]); add([e.handle]);
     } catch (err) {
       console.warn(err);
       if (confirm(`Không mở được "${e.name}" (file đã bị xoá, đổi tên hoặc chuyển chỗ?).\n\nBỏ khỏi danh sách file gần đây?`)) remove(i);
@@ -109,7 +109,7 @@ const PdfRecent = (() => {
     const out = [];
     S.docs.forEach((d, i) => {
       const cur = i === S.docIdx, pages = cur ? S.pages : d.pages, dirty = cur ? S.dirty : d.dirty;
-      if (dirty && pages && pages.length) out.push({ fileName: cur ? S.fileName : d.fileName, pages, zoom: cur ? S.zoom : d.zoom, cur: cur ? S.cur : d.cur });
+      if (dirty && pages && pages.length) out.push({ fileName: cur ? S.fileName : d.fileName, pages, zoom: cur ? S.zoom : d.zoom, cur: cur ? S.cur : d.cur, srcHandle: (cur ? S.handle || S.srcHandle : d.handle || d.srcHandle) || null, fromPdf: cur ? !!S.handle || S.fromPdf : !!d.handle || d.fromPdf });
     });
     return out;
   }
@@ -125,7 +125,7 @@ const PdfRecent = (() => {
       for (const id of srcIds) if (!savedSrc.has(id) && S.sources[id]) { await put('srcs', id, { bytes: S.sources[id].bytes, name: S.sources[id].name }); savedSrc.add(id); }
       const imgIds = new Set(docs.flatMap(d => d.pages.flatMap(p => (p.imgEdits || []).map(e => e.id))));
       const imgs = {}; for (const id of imgIds) { const u = S.imgStore.get(id); if (u) imgs[id] = u; }
-      await put('drafts', winId, { time: Date.now(), docs: docs.map((d, i) => ({ fileName: d.fileName, pages: pagesJson[i], zoom: d.zoom, cur: d.cur })), srcIds, imgs });
+      await put('drafts', winId, { time: Date.now(), docs: docs.map((d, i) => ({ fileName: d.fileName, pages: pagesJson[i], zoom: d.zoom, cur: d.cur, srcHandle: d.srcHandle, fromPdf: d.fromPdf })), srcIds, imgs });
       wrote = true; lastKey = key;
     } catch (e) { console.warn('saveDraft', e); }
   }
@@ -154,7 +154,7 @@ const PdfRecent = (() => {
           const pages = JSON.parse(doc.pages).filter(p => !p.src || S.sources[p.src]);
           if (!pages.length) continue;
           if (S.pages.length) addDocTab();
-          S.pages = pages; S.handle = null; S.sel = new Set(); S.cur = Math.min(doc.cur || 0, pages.length - 1);
+          S.pages = pages; S.handle = null; S.srcHandle = doc.srcHandle || null; S.fromPdf = !!doc.fromPdf; S.sel = new Set(); S.cur = Math.min(doc.cur || 0, pages.length - 1);
           S.fileName = doc.fileName; S.zoom = doc.zoom || fitZoom(); S.outline = null;
           rebuild(); resetHistory(); S.dirty = true; updateUI();
         }
