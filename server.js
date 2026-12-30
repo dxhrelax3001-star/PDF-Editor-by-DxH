@@ -10,7 +10,7 @@ const { execFileSync } = require('child_process');
 const PORT = process.env.PORT || 3300;
 const ROOT = __dirname;
 const WIN_FONTS = path.join(process.env.WINDIR || 'C:\\Windows', 'Fonts');
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.webmanifest': 'application/manifest+json; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
 const PRIVATE = new Set(['package.json', 'package-lock.json', 'server.js']);
 
 // ---- phông chữ Windows ----

@@ -1,0 +1,19 @@
+{
+  "name": "PDF Editor by DxH",
+  "short_name": "PDF Editor",
+  "description": "Sửa PDF: sửa chữ, ảnh, bảng, ghép trang, ký tên.",
+  "lang": "vi",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ],
+  "file_handlers": [
+    { "action": "./", "accept": { "application/pdf": [".pdf"] }, "launch_type": "single-client" }
+  ],
+  "launch_handler": { "client_mode": "focus-existing" }
+}

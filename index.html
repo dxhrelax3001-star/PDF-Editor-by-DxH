@@ -10,6 +10,8 @@
 <meta property="og:site_name" content="PDF Editor">
 <meta property="og:description" content="Sửa PDF trực tuyến: sửa chữ, ảnh, bảng, ghép trang, ký tên.">
 <meta property="og:type" content="website">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icon-192.png">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.19.0/dist/tabler-icons.min.css">
 <link rel="stylesheet" href="style.css">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
@@ -23,6 +25,7 @@
   <span id="fname" class="fname"></span>
   <span class="spacer"></span>
   <a id="visitLink" href="truy-cap" target="_blank" class="ghost help-link" title="Ai đã vào qua link Internet (chỉ hiện trên máy chủ)" hidden><i class="ico k-gray"><span class="ti ti-eye"></span></i>Lượt truy cập <span id="visitBadge" class="visit-badge" hidden></span></a>
+  <button id="btnInstall" class="ghost" title="Cài thành ứng dụng trên máy: bấm đúp file PDF là mở thẳng bằng PDF Editor" hidden><i class="ico k-blue"><span class="ti ti-app-window"></span></i>Cài ứng dụng</button>
   <a href="huong-dan.html" target="_blank" class="ghost help-link" title="Hướng dẫn sử dụng (mở tab mới)"><i class="ico k-blue"><span class="ti ti-help"></span></i>Hướng dẫn</a>
   <button id="btnNew" class="ghost" title="Tạo tài liệu trắng mới"><i class="ico k-blue"><span class="ti ti-file-plus"></span></i>Mới</button>
   <button id="btnOpen" class="ghost" title="Mở PDF hoặc ảnh (Ctrl+O)"><i class="ico k-amber"><span class="ti ti-folder-open"></span></i>Mở</button>

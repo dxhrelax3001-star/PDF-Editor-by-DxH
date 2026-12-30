@@ -100,6 +100,24 @@ const PdfRecent = (() => {
     Promise.all(items.map(it => it.getAsFileSystemHandle().catch(() => null))).then(hs => add(hs.filter(h => h && /\.(pdf|png|jpe?g|webp|gif|bmp)$/i.test(h.name))));
   }, true);
 
+  /* ---------- mở thẳng từ Windows (bấm đúp file .pdf / Mở bằng) ----------
+     Khi đã cài thành ứng dụng (manifest.webmanifest → file_handlers), trình duyệt đưa "tay cầm" file qua launchQueue.
+     Mỗi file 1 tab; mở lần lượt vì openFiles ghi thẳng vào tab hiện tại. */
+  let launching = Promise.resolve();
+  function onLaunch(p) {
+    const hs = [...(p && p.files || [])].filter(h => h.kind === 'file');
+    for (const h of hs) launching = launching.then(async () => {
+      try { await openFiles([await h.getFile()], true, [h]); await add([h]); }
+      catch (e) { console.error(e); alert(`Không mở được "${h.name}": ${e.message || e}`); }
+    });
+  }
+  // nút "Cài ứng dụng": chỉ hiện khi trình duyệt cho cài và chưa cài
+  let installEvt = null;
+  const showInstall = e => { installEvt = e; const b = $('#btnInstall'); if (b) b.hidden = !e; };
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); showInstall(e); });
+  window.addEventListener('appinstalled', () => { showInstall(null); toast('Đã cài PDF Editor. Bấm chuột phải file PDF → Mở bằng → PDF Editor', 6000); });
+  async function install() { const e = installEvt; if (!e) return; showInstall(null); await e.prompt(); }
+
   /* ---------- 14. bản nháp tự lưu ---------- */
   let winId = null; try { winId = sessionStorage.getItem('pdfWin'); if (!winId) { winId = 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); sessionStorage.setItem('pdfWin', winId); } } catch (e) { winId = 'w' + Date.now().toString(36); }
   let armed = false, wrote = false, timer = null, lastKey = '';
@@ -187,8 +205,10 @@ const PdfRecent = (() => {
       b.onclick = () => toggleMenu(b);
       bo.after(b);
     }
+    const bi = $('#btnInstall'); if (bi) bi.onclick = install;
     renderEmpty();
     checkDrafts();
+    if (window.launchQueue) launchQueue.setConsumer(onLaunch);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
   return { open, add, list, openRecent, touch, saveDraft, restore };
