@@ -2925,12 +2925,13 @@ const normFam = s => s.toLowerCase().replace(/[^a-z0-9]/g, '');
    nên trình duyệt phải nạp qua FontFace mới vẽ được */
 const webFaces = new Map();
 function registerWebFaces() {
-  for (const f of FONTS.list) if (f.web && !webFaces.has(f.family + '|' + f.file)) {
-    try { const ff = new FontFace(f.family, `url(fonts-extra/${encodeURIComponent(f.file)})`, { weight: f.bold ? '700' : '400', style: f.italic ? 'italic' : 'normal' }); document.fonts.add(ff); webFaces.set(f.family + '|' + f.file, ff); } catch (e) {}
+  for (const f of FONTS.list) if ((f.web || f.face) && !webFaces.has(f.family + '|' + f.file)) {
+    const url = f.face ? REMOTE_FONTS + 'fonts/f/' + encodeURIComponent(f.rm) : 'fonts-extra/' + encodeURIComponent(f.file);
+    try { const ff = new FontFace(f.family, `url("${url}")`, { weight: f.bold ? '700' : '400', style: f.italic ? 'italic' : 'normal' }); document.fonts.add(ff); webFaces.set(f.family + '|' + f.file, ff); } catch (e) {}
   }
 }
 async function ensureFaceLoaded(fam) { // chờ phông tải xong trước khi đo / vẽ chữ
-  const fs2 = FONTS.list.filter(f => f.web && f.family === fam).map(f => webFaces.get(f.family + '|' + f.file)).filter(Boolean);
+  const fs2 = FONTS.list.filter(f => (f.web || f.face) && f.family === fam).map(f => webFaces.get(f.family + '|' + f.file)).filter(Boolean);
   if (fs2.length) await Promise.all(fs2.map(ff => ff.load().catch(() => null)));
 }
 /* phông trong PDF chưa có trên máy → hỏi máy chủ tải từ Google Fonts (nếu là phông miễn phí có ở đó) */
@@ -2982,12 +2983,40 @@ function lfEntries(fds) {
   }
   return out;
 }
+/* Bản web mượn phông của máy công ty khi máy đó đang bật (server.js chỉ cho web tổng lấy /fonts/list, /fonts/f/…).
+   Máy tắt / mất mạng → bỏ qua, dùng phông máy người dùng + phông miễn phí như cũ. Chỉ tải phông mà tài liệu cần. */
+const REMOTE_FONTS = window.__fontRemote || 'https://desktop-89se9ff.tail325211.ts.net/pdf/';
+function loadRemoteFonts() { // không chặn lúc mở app; lấy được danh sách thì nạp lại; hỏng thì lần sau thử lại
+  if (FONTS.remote || FONTS.remoteBusy) return;
+  FONTS.remoteBusy = true;
+  fetch(REMOTE_FONTS + 'fonts/list', { signal: AbortSignal.timeout(8000) })
+    .then(r => (r.ok ? r.json() : null))
+    .then(l => { if (Array.isArray(l) && l.length) { FONTS.remote = l; return loadFontList(); } })
+    .catch(e => console.warn('phông máy công ty', e))
+    .finally(() => { FONTS.remoteBusy = false; });
+}
+function addRemoteFonts(list, webFams, sysFams) {
+  if (!FONTS.remote) return;
+  const have = new Set([...webFams, ...(FONTS.lfds ? sysFams : [])]), onPc = new Map();
+  for (const f of FONTS.remote) {
+    if (have.has(f.family)) continue;
+    if (!onPc.has(f.family)) onPc.set(f.family, sysFams.has(f.family) || hasSysFont(f.family));
+    if (sysFams.has(f.family)) { // máy người dùng có (dò được tên): hiển thị bằng phông máy, khi xuất lấy file từ máy công ty
+      for (const x of list) if (x.sys && x.family === f.family && x.bold === f.bold && x.italic === f.italic) x.rm = f.file;
+      continue;
+    }
+    list.push({ family: f.family, bold: f.bold, italic: f.italic, file: 'rm:' + f.file, rm: f.file, face: !onPc.get(f.family) });
+  }
+  for (const [fam, on] of onPc) if (!on) sysFams.add(fam);
+}
 async function staticFontList() {
   const list = [];
   try { const m = await (await fetch('fonts-extra/manifest.json')).json(); for (const [family, rec] of Object.entries(m.families || {})) for (const f of rec.files || []) list.push({ family, bold: f.bold, italic: f.italic, file: f.file.toLowerCase(), web: true, weight: f.weight }); } catch (e) {}
   const webFams = new Set(list.map(f => f.family)), sysFams = new Set();
   if (FONTS.lfds) { for (const e of lfEntries(FONTS.lfds)) { if (webFams.has(e.family)) continue; list.push(e); sysFams.add(e.family); } }
   else for (const fam of WIN_FONTS) if (!webFams.has(fam) && hasSysFont(fam)) { sysFams.add(fam); for (const k of [0, 1, 2, 3]) list.push({ family: fam, bold: !!(k & 1), italic: !!(k & 2), file: `sys:${fam.toLowerCase()}|${k}`, sys: true }); }
+  addRemoteFonts(list, webFams, sysFams);
+  loadRemoteFonts();
   // máy không có Arial / Times New Roman / Courier New (điện thoại, Mac…) → mượn phông miễn phí cùng bề rộng dưới đúng tên đó
   for (const [fam, sub] of [['Arial', 'Arimo'], ['Times New Roman', 'Tinos'], ['Courier New', 'Cousine']]) if (!sysFams.has(fam))
     for (const f of list.filter(x => x.web && x.family === sub)) list.push({ ...f, family: fam });
@@ -3024,6 +3053,10 @@ async function fontFileBytes(file) {
   let e = FONTS.list.find(x => x.file === file);
   const wm = !e && /^arial(bd|i|bi)?\.ttf$/.exec(file);
   if (wm) { const b = /b/.test(wm[1] || ''), i = /i/.test(wm[1] || ''); e = find('Arial', b, i) || { family: 'Arial', bold: b, italic: i }; }
+  if (e && e.rm) {
+    try { const r = await fetch(REMOTE_FONTS + 'fonts/f/' + encodeURIComponent(e.rm), { signal: AbortSignal.timeout(30000) }); if (r.ok) return r.arrayBuffer(); } catch (err) { console.warn('phông máy công ty', err); }
+    toast(`Không lấy được phông "${e.family}" từ máy công ty, dùng phông thay thế`, 5000);
+  }
   if (e && e.lf) { try { return ttcPick(await (await e.lf.blob()).arrayBuffer(), e.lf.postscriptName); } catch (err) { console.warn('phông máy', err); } }
   if (e && e.web) { const r = await fetch('fonts-extra/' + encodeURIComponent(e.file)); if (r.ok) return r.arrayBuffer(); }
   const s = find(subFamily(e && e.family), !!(e && e.bold), !!(e && e.italic), x => x.web);
@@ -3048,7 +3081,7 @@ async function loadFontList() {
   FONTS.fams = [...new Set(FONTS.list.map(f => f.family))].sort((a, b) => a.localeCompare(b));
   for (const f of FONTS.fams) FONTS.byNorm.set(normFam(f), f);
   const sel = $('#pFont'); const keep = sel.value || 'Arial';
-  if (FONTS.fams.length) { sel.innerHTML = ''; for (const f of FONTS.fams) { const o = document.createElement('option'); o.value = o.textContent = f; o.style.fontFamily = `"${f}"`; sel.appendChild(o); } }
+  if (FONTS.fams.length) { const far = new Set(FONTS.list.filter(f => f.face).map(f => f.family)); sel.innerHTML = ''; for (const f of FONTS.fams) { const o = document.createElement('option'); o.value = o.textContent = f; if (!far.has(f)) o.style.fontFamily = `"${f}"`; sel.appendChild(o); } }
   sel.value = keep;
 }
 function ensureFontOption(fam) {

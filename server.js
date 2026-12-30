@@ -175,6 +175,8 @@ http.createServer((req, res) => {
   try { p = decodeURIComponent(req.url.split('?')[0]); } catch (e) { p = '\0'; } // đường dẫn sai kiểu (vd /%) → báo 400, không để máy chủ tắt
   if (p.includes('\0')) { res.writeHead(400); return res.end('Bad request'); }
   if (p === '/') p = '/index.html';
+  // bản web (web tổng) mượn phông máy này: chỉ cho đúng trang đó đọc danh sách + file phông
+  if (p === '/fonts/list' || p.startsWith('/fonts/f/')) res.setHeader('Access-Control-Allow-Origin', 'https://dxh3001.pages.dev');
 
   if (p === '/fonts/fetch') { // tải 1 họ phông miễn phí từ Google Fonts khi tài liệu cần
     const fam = new URL(req.url, 'http://x').searchParams.get('family') || '';
